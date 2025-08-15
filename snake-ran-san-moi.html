@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game Rắn Săn Mồi Offline</title>
+    <style>
+        :root {
+            --background-color: #1a1a1a;
+            --game-board-bg: #2c2c2c;
+            --snake-head-color: #4CAF50;
+            --snake-body-color: #8BC34A;
+            --food-color: #F44336;
+            --text-color: #f0f0f0;
+            --border-color: #444;
+            --overlay-bg: rgba(0, 0, 0, 0.75);
+        }
+
+        body {
+            background-color: var(--background-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            text-align: center;
+            flex-direction: column;
+        }
+
+        h1 {
+            margin-bottom: 0.5rem;
+        }
+
+        #game-container {
+            border: 2px solid var(--border-color);
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.3);
+            position: relative;
+        }
+
+        #game-canvas {
+            background-color: var(--game-board-bg);
+            display: block; /* Loại bỏ khoảng trống dưới canvas */
+        }
+
+        #ui-container {
+            display: flex;
+            justify-content: space-between;
+            width: 600px;
+            padding: 10px 0;
+            font-size: 1.2rem;
+            font-weight: bold;
+        }
+
+        #game-status {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 2.5rem;
+            font-weight: bold;
+            text-shadow: 2px 2px 8px rgba(0,0,0,0.8);
+            background-color: var(--overlay-bg);
+            padding: 20px 40px;
+            border-radius: 10px;
+            display: none; /* Mặc định ẩn */
+            pointer-events: none; /* Cho phép nhấp chuột xuyên qua */
+        }
+
+        #instructions {
+            margin-top: 20px;
+            font-size: 0.9rem;
+            color: #aaa;
+        }
+
+        #instructions p {
+            margin: 5px 0;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Rắn Săn Mồi Cổ Điển</h1>
+    <div id="ui-container">
+        <div id="score-container">Điểm: <span id="current-score">0</span></div>
+        <div id="highscore-container">Điểm Cao: <span id="high-score">0</span></div>
+    </div>
+
+    <div id="game-container">
+        <canvas id="game-canvas" width="600" height="600" tabindex="0"></canvas>
+        <div id="game-status"></div>
+    </div>
+
+    <div id="instructions">
+        <p>Sử dụng <strong>WASD</strong> hoặc <strong>Các phím mũi tên</strong> để di chuyển.</p>
+        <p>Nhấn <strong>P</strong> để Tạm dừng/Tiếp tục. Nhấn <strong>R</strong> để Chơi lại.</p>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // --- Các yếu tố DOM ---
+            const canvas = document.getElementById('game-canvas');
+            const ctx = canvas.getContext('2d');
+            const currentScoreEl = document.getElementById('current-score');
+            const highScoreEl = document.getElementById('high-score');
+            const gameStatusEl = document.getElementById('game-status');
+
+            // --- Cấu hình trò chơi ---
+            const gridSize = 20;
+            const canvasSize = canvas.width;
+            const tileCount = canvasSize / gridSize;
+            let initialSpeed = 125; // tốc độ ban đầu (ms)
+            let speedIncreaseFactor = 0.98; // Hệ số tăng tốc độ mỗi khi ăn mồi
+
+            // --- Trạng thái trò chơi ---
+            let snake, food, score, highScore, direction, nextDirection, isPaused, isGameOver, gameSpeed;
+            let lastFrameTime = 0;
+
+            // --- Lưu trữ điểm cao ---
+            const HIGH_SCORE_KEY = 'snakeHighScore';
+
+            function loadHighScore() {
+                const storedHighScore = localStorage.getItem(HIGH_SCORE_KEY);
+                highScore = storedHighScore ? parseInt(storedHighScore, 10) : 0;
+                highScoreEl.textContent = highScore;
+            }
+
+            function saveHighScore() {
+                if (score > highScore) {
+                    highScore = score;
+                    localStorage.setItem(HIGH_SCORE_KEY, highScore);
+                    highScoreEl.textContent = highScore;
+                }
+            }
+
+            // --- Khởi tạo trò chơi ---
+            function setupGame() {
+                snake = [{ x: 10, y: 10 }]; // Bắt đầu ở giữa
+                food = {};
+                score = 0;
+                direction = { x: 0, y: 0 };
+                nextDirection = { x: 0, y: 0 };
+                isPaused = false;
+                isGameOver = false;
+                gameSpeed = initialSpeed;
+                
+                currentScoreEl.textContent = score;
+                updateStatus('Nhấn phím bất kỳ để bắt đầu');
+                spawnFood();
+            }
+
+            // --- Vòng lặp chính của trò chơi ---
+            function gameLoop(currentTime) {
+                if (isGameOver) {
+                    gameOver();
+                    return;
+                }
+
+                window.requestAnimationFrame(gameLoop);
+
+                const elapsed = currentTime - lastFrameTime;
+                if (elapsed < gameSpeed) {
+                    return;
+                }
+                lastFrameTime = currentTime;
+
+                if (isPaused) {
+                    return;
+                }
+
+                clearCanvas();
+                update();
+                draw();
+            }
+
+            // --- Logic trò chơi ---
+            function update() {
+                // Cập nhật hướng một cách an toàn
+                if ((nextDirection.x !== 0 || nextDirection.y !== 0) && // có hướng di chuyển mới
+                    (snake.length === 1 || (direction.x !== -nextDirection.x && direction.y !== -nextDirection.y))) { // không đi ngược lại
+                    direction.x = nextDirection.x;
+                    direction.y = nextDirection.y;
+                }
+                
+                if (direction.x === 0 && direction.y === 0) return; // Không di chuyển nếu chưa bắt đầu
+
+                const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+                snake.unshift(head);
+
+                // Kiểm tra va chạm với mồi
+                if (head.x === food.x && head.y === food.y) {
+                    score++;
+                    currentScoreEl.textContent = score;
+                    gameSpeed *= speedIncreaseFactor; // Tăng tốc độ
+                    spawnFood();
+                } else {
+                    snake.pop();
+                }
+
+                // Kiểm tra va chạm với tường hoặc tự va chạm
+                if (isCollision(head)) {
+                    isGameOver = true;
+                }
+            }
+
+            function isCollision(head) {
+                // Va chạm tường
+                if (head.x < 0 || head.x >= tileCount || head.y < 0 || head.y >= tileCount) {
+                    return true;
+                }
+                // Tự va chạm
+                for (let i = 1; i < snake.length; i++) {
+                    if (head.x === snake[i].x && head.y === snake[i].y) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            function spawnFood() {
+                let onSnake = true;
+                while(onSnake) {
+                    food = {
+                        x: Math.floor(Math.random() * tileCount),
+                        y: Math.floor(Math.random() * tileCount)
+                    };
+                    onSnake = snake.some(segment => segment.x === food.x && segment.y === food.y);
+                }
+            }
+            
+            // --- Vẽ giao diện ---
+            function clearCanvas() {
+                ctx.fillStyle = getCssVariable('--game-board-bg');
+                ctx.fillRect(0, 0, canvasSize, canvasSize);
+            }
+
+            function draw() {
+                // Vẽ mồi
+                drawRect(food.x, food.y, getCssVariable('--food-color'));
+                
+                // Vẽ con rắn
+                snake.forEach((segment, index) => {
+                    const color = index === 0 ? getCssVariable('--snake-head-color') : getCssVariable('--snake-body-color');
+                    drawRect(segment.x, segment.y, color);
+                });
+            }
+
+            function drawRect(tileX, tileY, color) {
+                ctx.fillStyle = color;
+                ctx.fillRect(tileX * gridSize, tileY * gridSize, gridSize - 1, gridSize - 1);
+            }
+
+            // --- Quản lý giao diện và trạng thái ---
+            function updateStatus(message) {
+                if (message) {
+                    gameStatusEl.textContent = message;
+                    gameStatusEl.style.display = 'block';
+                } else {
+                    gameStatusEl.style.display = 'none';
+                }
+            }
+            
+            function togglePause() {
+                if(isGameOver) return;
+                isPaused = !isPaused;
+                if (isPaused) {
+                    updateStatus('Đã tạm dừng');
+                } else {
+                    updateStatus('');
+                }
+            }
+            
+            function gameOver() {
+                saveHighScore();
+                updateStatus('Thua rồi! Nhấn R');
+            }
+            
+            function restartGame() {
+                saveHighScore();
+                setupGame();
+                window.requestAnimationFrame(gameLoop);
+            }
+
+            // --- Điều khiển ---
+            function handleKeyPress(e) {
+                const key = e.key.toLowerCase();
+                
+                // Bắt đầu game khi nhấn phím lần đầu
+                if (direction.x === 0 && direction.y === 0 && (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key))) {
+                   updateStatus('');
+                }
+
+                switch (key) {
+                    case 'w':
+                    case 'arrowup':
+                        nextDirection = { x: 0, y: -1 };
+                        break;
+                    case 's':
+                    case 'arrowdown':
+                        nextDirection = { x: 0, y: 1 };
+                        break;
+                    case 'a':
+                    case 'arrowleft':
+                        nextDirection = { x: -1, y: 0 };
+                        break;
+                    case 'd':
+                    case 'arrowright':
+                        nextDirection = { x: 1, y: 0 };
+                        break;
+                    case 'p':
+                        togglePause();
+                        break;
+                    case 'r':
+                        restartGame();
+                        break;
+                }
+            }
+
+            // --- Hàm hỗ trợ ---
+            function getCssVariable(varName) {
+                return getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+            }
+
+            // --- Điểm bắt đầu ---
+            function main() {
+                loadHighScore();
+                setupGame();
+                window.addEventListener('keydown', handleKeyPress);
+                canvas.focus();
+                window.requestAnimationFrame(gameLoop);
+            }
+            
+            main();
+        });
+    </script>
+</body>
+</html>
